@@ -279,6 +279,10 @@ let currentClass = null;   // 目前選中的班級 tab（依 id 前綴，如 "2
 
 function classCodeOf(id) { return (id.split('-')[0] || id).toLowerCase(); }
 
+// 班級代號 → 科目標籤（依需要增修）
+const CLASS_SUBJECT = { '2a': '手工', '2b': '遊戲' };
+function classLabel(code) { return code.toUpperCase() + (CLASS_SUBJECT[code] ? ' ' + CLASS_SUBJECT[code] : ''); }
+
 function renderClassTabs() {
   const codes = [...new Set(students.map(s => classCodeOf(s.id)))].sort();
   if (codes.length <= 1) { classTabsEl.innerHTML = ''; currentClass = codes[0] || null; return; }
@@ -287,7 +291,7 @@ function renderClassTabs() {
   codes.forEach(code => {
     const b = document.createElement('button');
     b.className = 'class-tab' + (code === currentClass ? ' active' : '');
-    b.textContent = code.toUpperCase();
+    b.textContent = classLabel(code);
     b.onclick = () => { currentClass = code; renderGrid(); };
     classTabsEl.appendChild(b);
   });
