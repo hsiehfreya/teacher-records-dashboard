@@ -57,6 +57,8 @@
   .rc-edit { padding: .25rem .7rem; background: #fff; border: 1px solid var(--brand); color: var(--brand); border-radius: 4px; cursor: pointer; font: inherit; font-size: .8rem; }
   .tag-chips { display: flex; flex-wrap: wrap; gap: .35rem; margin: 0 0 .5rem; }
   .tag-chips button { padding: .2rem .6rem; background: #eef4fb; color: var(--brand); border: 1px solid #d6e3f3; border-radius: 999px; cursor: pointer; font: inherit; font-size: .8rem; }
+  #add-student-form { background: #fff; border: 1px solid var(--ok); border-radius: 8px; padding: .9rem; margin-top: .8rem; }
+  #add-student-form .add-row input, #add-student-form .add-row select { padding: .45rem; border: 1px solid #ccc; border-radius: 4px; font: inherit; margin-bottom: .4rem; }
   .tag-chips button.on { background: var(--brand); color: #fff; border-color: var(--brand); }
 </style>
 </head>
@@ -88,7 +90,20 @@
       <div id="class-tabs" class="class-tabs"></div>
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.6rem;margin-top:.6rem">
         <div class="filter-row" style="margin-top:0"><label><input type="checkbox" id="filter-todo"> 只看本月還沒記的</label></div>
-        <button class="add-btn" id="open-class-obs" style="background:#5a6b8c">📋 全班觀察紀錄</button>
+        <div style="display:flex;gap:.5rem;flex-wrap:wrap">
+          <button class="add-btn" id="open-add-student">＋ 新增學生</button>
+          <button class="add-btn" id="open-class-obs" style="background:#5a6b8c">📋 全班觀察紀錄</button>
+        </div>
+      </div>
+      <div id="add-student-form" hidden>
+        <div class="add-row">
+          <label>班級 <input id="as-class" type="text" list="as-class-list" placeholder="如 2b" style="width:5.5rem"></label>
+          <datalist id="as-class-list"></datalist>
+          <label>座號 <input id="as-num" type="text" inputmode="numeric" placeholder="如 15" style="width:5rem"></label>
+          <label>姓名 <input id="as-name" type="text" placeholder="學生姓名" style="width:9rem"></label>
+        </div>
+        <div class="msg" style="margin-bottom:.5rem">代號會存成「班級-座號」（如 2b-15），決定學生出現在哪個班級分頁。</div>
+        <div class="editbtns"><button id="as-save" class="save">加入名單</button><button id="as-cancel" class="cancel">取消</button><span id="as-msg" class="msg"></span></div>
       </div>
       <div id="student-grid" class="student-grid"><div class="empty-state">載入中…</div></div>
     </div>
@@ -230,6 +245,48 @@ function closeAddForm() { addForm.hidden = true; addBtn.hidden = false; addMsg.t
 addBtn.onclick = () => { addDate.value = todayStr(); addTags.value = ''; addBody.value = ''; addMsg.textContent = ''; addForm.hidden = false; addBtn.hidden = true; renderChips(); addBody.focus(); };
 $('add-cancel').onclick = closeAddForm;
 $('open-class-obs').onclick = () => showClassObs();
+
+// ── 新增學生：寫入 roster/main 的 students 清單 ──
+const asForm = $('add-student-form'), asClass = $('as-class'), asNum = $('as-num'), asName = $('as-name'), asMsg = $('as-msg');
+function nextNum(code) {
+  const nums = students.filter(s => classCodeOf(s.id) === code).map(s => parseInt((s.id.split('-')[1] || '').replace(/\D/g, ''), 10)).filter(n => !isNaN(n));
+  return String((nums.length ? Math.max(...nums) : 0) + 1).padStart(2, '0');
+}
+$('open-add-student').onclick = () => {
+  const codes = [...new Set(students.map(s => classCodeOf(s.id)))].sort();
+  $('as-class-list').innerHTML = codes.map(c => `<option value="${esc(c)}">`).join('');
+  asClass.value = currentClass || codes[0] || '';
+  asNum.value = asClass.value ? nextNum(asClass.value) : '';
+  asName.value = ''; asMsg.textContent = '';
+  asForm.hidden = false; asName.focus();
+};
+asClass.oninput = () => { const c = asClass.value.trim().toLowerCase(); if (c) asNum.value = nextNum(c); };
+$('as-cancel').onclick = () => { asForm.hidden = true; };
+$('as-save').onclick = async () => {
+  const code = asClass.value.trim().toLowerCase();
+  const numRaw = asNum.value.trim().replace(/\D/g, '');
+  const name = asName.value.trim();
+  if (!/^[a-z0-9]+$/.test(code)) { asMsg.textContent = '班級請填英數代號，如 2b'; return; }
+  if (!numRaw) { asMsg.textContent = '請填座號（數字）'; return; }
+  if (!name) { asMsg.textContent = '請填姓名'; return; }
+  const id = code + '-' + numRaw.padStart(2, '0');
+  const btn = $('as-save'); btn.disabled = true; asMsg.textContent = '儲存中…';
+  try {
+    // 以雲端最新名單為準；名單文件還不存在時，先把畫面上現有學生一併寫入，避免他們從儀表板消失
+    const snap = await getDoc(rosterRef());
+    const cur = snap.exists() && Array.isArray(snap.data().students) && snap.data().students.length
+      ? snap.data().students
+      : students.map(s => ({ id: s.id, name: s.name }));
+    if (cur.some(s => s.id === id)) { asMsg.textContent = `代號 ${id} 已存在，請換一個座號`; return; }
+    const next = [...cur, { id, name }].sort((a, b) => a.id.localeCompare(b.id));
+    await setDoc(rosterRef(), { students: next }, { merge: true });
+    asForm.hidden = true;
+    currentClass = code;
+    await loadOverview();
+  } catch (err) {
+    console.error(err); asMsg.textContent = '儲存失敗：' + (err.message || String(err));
+  } finally { btn.disabled = false; }
+};
 
 // 題材分類快速鍵（起手式清單——請改成適合你科目/年段的分類）
 const CATEGORIES = ['#課堂','#學習態度','#人際','#情緒','#專注意志','#語文','#數學','#藝術','#體能','#生活自理'];
